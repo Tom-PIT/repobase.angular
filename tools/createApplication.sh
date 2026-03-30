@@ -1,31 +1,24 @@
 #!/bin/bash
 #
-# Creates a new ConnectedNg application workspace with submodules.
+# Configures the src/ workspace for a ConnectedNg application.
 #
-# This scaffolds the full monorepo structure:
-#   <Org>Ng.<Name>/
-#   ├── .gitignore
-#   ├── .gitmodules
-#   ├── docs/
-#   ├── src/                          ← pnpm workspace root
-#   │   ├── ConnectedNg.Components/   ← git submodule
-#   │   ├── ConnectedNg.Core/         ← git submodule
-#   │   ├── ConnectedNg.Layouts/      ← git submodule
-#   │   ├── ConnectedNg.StyleKit/     ← git submodule
-#   │   ├── <Org>Ng.<Name>/           ← Angular application
-#   │   ├── pnpm-workspace.yaml
-#   │   ├── package.json
-#   │   ├── tsconfig.base.json
-#   │   ├── .editorconfig
-#   │   ├── .npmrc
-#   │   └── .vscode/
-#   └── tools/
+# Run from the repo root (cloned from repobase.angular).
+# The repo structure (docs/, tools/, .gitignore) already exists.
+#
+# This script:
+#   1. Adds ConnectedNg library submodules under src/
+#   2. Generates an Angular application under src/<OrgNg.Name>/
+#   3. Creates the pnpm workspace config (package.json, pnpm-workspace.yaml, etc.)
+#   4. Configures .vscode/ inside src/
 #
 # Usage:
-#   createApplication.sh -o MOM -n OperationsCenter -p mom
-#   createApplication.sh --org MOM --name OperationsCenter --prefix mom
+#   tools/createApplication.sh -o MOM -n OperationsCenter -p mom
+#   tools/createApplication.sh --org MOM --name OperationsCenter --prefix mom
 #
 set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 exitPrompt() { read -p "Press any key to exit"; }
 newLine() { echo ""; }
@@ -39,7 +32,8 @@ toKebabCase() {
 
 helpFunction() {
 	echo ""
-	echo "Creates a ConnectedNg application workspace with submodules."
+	echo "Configures the src/ workspace for a ConnectedNg application."
+	echo "Run from the repo root (cloned from repobase.angular)."
 	echo ""
 	echo "Usage:"
 	echo "  $0 -o Org -n Name -p prefix"
@@ -51,12 +45,10 @@ helpFunction() {
 	echo ""
 	echo "Optional:"
 	echo "  --github-org      GitHub organization for submodules (default: ConnectedFoundation)"
-	echo "  --target-dir      Directory to create the workspace in (default: current directory)"
-	echo "  --skip-submodules Skip adding git submodules (just create .gitmodules)"
+	echo "  --skip-submodules Skip adding git submodules (just write .gitmodules)"
 	echo ""
 	echo "Example:"
 	echo "  $0 -o MOM -n OperationsCenter -p mom"
-	echo "  → Creates MOMNg.OperationsCenter/ in the current directory"
 	echo ""
 	exitPrompt
 	exit 1
@@ -73,7 +65,6 @@ orgName=""
 appName=""
 prefix=""
 githubOrg="ConnectedFoundation"
-targetDir="."
 skipSubmodules=false
 
 while [[ "$#" -gt 0 ]]; do
@@ -82,7 +73,6 @@ while [[ "$#" -gt 0 ]]; do
 		-n|--name) appName="$2"; shift;;
 		-p|--prefix) prefix="$2"; shift;;
 		--github-org) githubOrg="$2"; shift;;
-		--target-dir) targetDir="$2"; shift;;
 		--skip-submodules) skipSubmodules=true;;
 		-h|--help) helpFunction;;
 		*) echo "Unknown parameter: $1"; exitPrompt; exit 1;;
@@ -95,7 +85,6 @@ if [ -z "$orgName" ] || [ -z "$appName" ] || [ -z "$prefix" ]; then
 	newLines; helpFunction
 fi
 
-# Validate inputs
 if [[ ! "$orgName" =~ ^[A-Za-z][A-Za-z0-9]*$ ]]; then
 	echo "Error: Org name must be alphanumeric and start with a letter."; exit 1
 fi
@@ -106,15 +95,19 @@ if [[ ! "$prefix" =~ ^[a-z][a-z0-9]*$ ]]; then
 	echo "Error: Prefix must be lowercase alphanumeric."; exit 1
 fi
 
+# Verify we're in a repo root with the expected structure
+if [ ! -d "$REPO_ROOT/.git" ]; then
+	echo "Error: No .git directory found at $REPO_ROOT. Run this from a cloned repobase.angular repo."
+	exit 1
+fi
+
 # ── Derived names ────────────────────────────────────────────────────
 orgKebab=$(toKebabCase "$orgName")
 appKebab=$(toKebabCase "$appName")
 appFolder="${orgName}Ng.${appName}"
 packageName="${orgKebab}-ng/${appKebab}"
 workspaceName="${orgKebab}-ng-${appKebab}-workspace"
-repoDir="$targetDir/$appFolder"
 
-# Detect Angular CLI version for pnpm overrides
 NG_VERSION=$(ng version 2>&1 | grep -oP 'Angular CLI: \K\d+\.\d+' | head -1)
 if [ -z "$NG_VERSION" ]; then
 	NG_VERSION="21.0"
@@ -122,97 +115,27 @@ fi
 
 newLines
 echo "╔══════════════════════════════════════════════════╗"
-echo "║  Creating application workspace"
-echo "║  Repo:    $appFolder"
-echo "║  App:     $packageName"
+echo "║  Creating application workspace in src/"
+echo "║  App:     $appFolder"
+echo "║  Package: $packageName"
 echo "║  Prefix:  $prefix"
 echo "║  Angular: ~${NG_VERSION}.0"
 echo "╚══════════════════════════════════════════════════╝"
 newLine
 
-if [ -d "$repoDir" ]; then
-	echo "Error: Directory '$repoDir' already exists."
+if [ -d "$REPO_ROOT/src/$appFolder" ]; then
+	echo "Error: src/$appFolder already exists."
 	exit 1
 fi
 
 # ══════════════════════════════════════════════════════════════════════
-# 1. Create outer directory structure
+# 1. Add ConnectedNg submodules
 # ══════════════════════════════════════════════════════════════════════
-echo "→ Creating directory structure..."
-
-mkdir -p "$repoDir"/{docs,tools,src/.vscode}
-touch "$repoDir/docs/ProjectStructure.md"
-touch "$repoDir/docs/Todo.md"
-
-# ── Outer .gitignore ──────────────────────────────────────────────
-cat > "$repoDir/.gitignore" << 'GITIGNORE'
-# Compiled output
-dist/
-tmp/
-app/**/*.js
-app/**/*.js.map
-
-# Dependencies
-node_modules/
-bower_components/
-
-# IDEs and editors
-.idea/
-
-# Misc
-.sass-cache/
-connect.lock/
-coverage/
-libpeerconnection.log/
-npm-debug.log
-testem.log
-typings/
-.angular/
-
-# e2e
-e2e/*.js
-e2e/*.map
-
-# System Files
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
-.DocumentRevisions-V100
-.fseventsd
-.Spotlight-V100
-.TemporaryItems
-.Trashes
-.VolumeIcon.icns
-.com.apple.timemachine.donotpresent
-*.icloud
-Thumbs.db
-
-# VS Code
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-!.vscode/*.code-snippets
-.history/
-*.vsix
-GITIGNORE
-
-# ══════════════════════════════════════════════════════════════════════
-# 2. Initialize git
-# ══════════════════════════════════════════════════════════════════════
-echo "→ Initializing git repository..."
-cd "$repoDir"
-git init -q
-
-# ══════════════════════════════════════════════════════════════════════
-# 3. Add ConnectedNg submodules
-# ══════════════════════════════════════════════════════════════════════
+cd "$REPO_ROOT"
 CONNECTED_MODULES=(Core StyleKit Layouts Components)
 
 if [ "$skipSubmodules" = true ]; then
-	echo "→ Creating .gitmodules (submodule cloning skipped)..."
+	echo "→ Writing .gitmodules (submodule cloning skipped)..."
 	cat > .gitmodules << GITMODULES
 [submodule "src/ConnectedNg.Core"]
 	path = src/ConnectedNg.Core
@@ -241,10 +164,10 @@ fi
 newLine
 
 # ══════════════════════════════════════════════════════════════════════
-# 4. Generate Angular application
+# 2. Generate Angular application
 # ══════════════════════════════════════════════════════════════════════
 echo "→ Generating Angular application..."
-cd "$repoDir/src"
+cd "$REPO_ROOT/src"
 ng new "$appFolder" \
 	--prefix "$prefix" \
 	--style scss \
@@ -253,7 +176,7 @@ ng new "$appFolder" \
 	--package-manager=npm
 newLine
 
-# ── Patch angular.json (add assets, preserveSymlinks) ────────────
+# ── Patch angular.json (add assets, preserveSymlinks, disable cache) ─
 echo "→ Configuring Angular application..."
 APP_FOLDER="$appFolder" node -e "
 const fs = require('fs');
@@ -347,12 +270,12 @@ EOF
 newLine
 
 # ══════════════════════════════════════════════════════════════════════
-# 5. Create pnpm workspace configuration
+# 3. Create pnpm workspace configuration in src/
 # ══════════════════════════════════════════════════════════════════════
 echo "→ Setting up pnpm workspace..."
 
 # ── pnpm-workspace.yaml ──────────────────────────────────────────
-APP_FOLDER="$appFolder" cat > pnpm-workspace.yaml << YAML
+cat > pnpm-workspace.yaml << YAML
 packages:
    # Library source folders
    - "ConnectedNg.StyleKit/src"
@@ -438,22 +361,6 @@ cat > tsconfig.base.json << 'EOF'
 }
 EOF
 
-# ── .editorconfig ────────────────────────────────────────────────
-cat > .editorconfig << 'EOF'
-# EditorConfig is awesome: https://EditorConfig.org
-
-# top-most EditorConfig file
-root = true
-
-[*]
-indent_style = tab
-indent_size = 3
-end_of_line = lf
-charset = utf-8
-trim_trailing_whitespace = true
-insert_final_newline = false
-EOF
-
 # ── .npmrc ───────────────────────────────────────────────────────
 cat > .npmrc << 'EOF'
 shamefully-hoist=true
@@ -469,9 +376,10 @@ node-linker=hoisted
 EOF
 
 # ══════════════════════════════════════════════════════════════════════
-# 6. Create .vscode configuration
+# 4. Configure .vscode/ inside src/
 # ══════════════════════════════════════════════════════════════════════
 echo "→ Configuring VS Code settings..."
+mkdir -p .vscode
 
 APP_FOLDER="$appFolder" node -e "
 const fs = require('fs');
@@ -514,46 +422,26 @@ const settings = {
 fs.writeFileSync('.vscode/settings.json', JSON.stringify(settings, null, '\t') + '\n');
 "
 
-# ══════════════════════════════════════════════════════════════════════
-# 7. Copy tools
-# ══════════════════════════════════════════════════════════════════════
-echo "→ Setting up tools..."
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cp "$SCRIPT_DIR/version.sh" "$repoDir/tools/"
-cp "$SCRIPT_DIR/publish.sh" "$repoDir/tools/"
-cp "$SCRIPT_DIR/createProject.sh" "$repoDir/tools/"
-cp "$0" "$repoDir/tools/"
-[ -f "$SCRIPT_DIR/favicon.ico" ] && cp "$SCRIPT_DIR/favicon.ico" "$repoDir/tools/"
-
-# Make scripts executable
-chmod +x "$repoDir/tools/"*.sh
-
 newLines
 echo "╔══════════════════════════════════════════════════╗"
 echo "║  ✓ Application workspace created successfully!   "
 echo "╚══════════════════════════════════════════════════╝"
 newLine
 echo "Structure:"
-echo "  $appFolder/"
-echo "  ├── .gitignore"
-echo "  ├── .gitmodules"
-echo "  ├── docs/"
-echo "  ├── src/"
-echo "  │   ├── ConnectedNg.Components/   (submodule)"
-echo "  │   ├── ConnectedNg.Core/         (submodule)"
-echo "  │   ├── ConnectedNg.Layouts/      (submodule)"
-echo "  │   ├── ConnectedNg.StyleKit/     (submodule)"
-echo "  │   ├── $appFolder/       (app)"
-echo "  │   ├── pnpm-workspace.yaml"
-echo "  │   ├── package.json"
-echo "  │   ├── tsconfig.base.json"
-echo "  │   ├── .editorconfig"
-echo "  │   ├── .npmrc"
-echo "  │   └── .vscode/"
-echo "  └── tools/"
+echo "  src/"
+echo "  ├── ConnectedNg.Components/   (submodule)"
+echo "  ├── ConnectedNg.Core/         (submodule)"
+echo "  ├── ConnectedNg.Layouts/      (submodule)"
+echo "  ├── ConnectedNg.StyleKit/     (submodule)"
+echo "  ├── $appFolder/       (app)"
+echo "  ├── pnpm-workspace.yaml"
+echo "  ├── package.json"
+echo "  ├── tsconfig.base.json"
+echo "  ├── .npmrc"
+echo "  └── .vscode/"
 newLine
 echo "Next steps:"
-echo "  cd $appFolder/src"
+echo "  cd src"
 echo "  pnpm install"
 echo "  pnpm build:libs"
 echo "  pnpm start:project"
