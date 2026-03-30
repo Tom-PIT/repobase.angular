@@ -294,7 +294,8 @@ const fs = require('fs');
 const appFolder = process.env.APP_FOLDER;
 const wsName = process.env.WORKSPACE_NAME;
 const pkgName = process.env.PACKAGE_NAME;
-const ngVer = '~' + process.env.NG_VERSION + '.0';
+const ngMajor = process.env.NG_VERSION.split('.')[0];
+const ngVer = '>=' + ngMajor + '.0.0';
 
 const pkg = {
 	name: wsName,
